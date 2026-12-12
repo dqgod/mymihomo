@@ -19,6 +19,8 @@
 - `RuntimeEditor.vue`：代理页和规则页的持久化编辑入口；原始数据与现有扩展不得回写。
 - `extensions.go`：YAML 合并及限时 JavaScript 变换。
 - `serve.go`：登录会话、受保护静态资源、管理 API、内核 REST/WebSocket 网关。
+- `compression.go`：登录后对支持 gzip 的客户端压缩常用 JSON 与静态资源。升级连接、流式接口和范围请求保留原始传输方式。
+- `src/assembly/proxies/actions.ts`：复用自动刷新请求，先发布节点和代理组，再合并订阅提供者数据。`src/api/profiles.ts` 合并订阅页并发读取，写入后重新获取列表。
 - `auth.go`：持久化密码摘要、会话/升级连接撤销和容器本地 CLI 认证。
 - `AccessSettings.vue`：设置页密码修改和退出登录入口。
 - `update.go`：内核校验、热加载、启动准备和 CLI 更新桥接。
@@ -32,7 +34,7 @@
 - `compose.local.yaml`：独立实例，私有配置和 runtime 卷。
 - `compose.server.yaml`：无桌面服务器部署，代理和登录网关均只绑定回环；主机代理/网页端口可在私有 `.env` 调整，便于先验证再切换。
 - `scripts/build-ui.sh`：锁定依赖安装、类型检查和前端构建。
-- `scripts/tests/integration.py`：隔离容器的真实内核与浏览器集成验证。
+- `scripts/tests/integration.py`：隔离容器的真实内核与浏览器集成验证。验证时可用 `TEST_IMAGE` 指定候选镜像，检查慢订阅下的节点展示及并发请求次数。
 - `scripts/prepare-ui.py`：兼容旧构建入口，转调源码构建，不下载旧面板。
 
 ## 验证

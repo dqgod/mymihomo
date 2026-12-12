@@ -173,15 +173,20 @@ export const clashDriver: Driver = {
   },
 
   proxies: {
-    fetch: async () => {
-      const [proxyRes, providerRes] = await Promise.all([
-        fetchProxiesAPI(),
+    fetch: async (onNodes) => {
+      const [nodes, providers] = await Promise.allSettled([
+        fetchProxiesAPI().then(({ data }) => {
+          onNodes?.(data.proxies)
+          return data.proxies
+        }),
         fetchProxyProviderAPI(),
       ])
+      if (nodes.status === 'rejected') throw nodes.reason
+      if (providers.status === 'rejected') throw providers.reason
 
       return {
-        proxies: proxyRes.data.proxies,
-        providers: Object.values(providerRes.data.providers).filter(
+        proxies: nodes.value,
+        providers: Object.values(providers.value.data.providers).filter(
           (provider) => provider.name !== 'default' && provider.vehicleType !== 'Compatible',
         ),
       }

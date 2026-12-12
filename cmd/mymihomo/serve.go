@@ -175,6 +175,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if compressibleRequest(r) {
+		w.Header().Add("Vary", "Accept-Encoding")
+		if acceptsGzip(r.Header) {
+			compressed := &gzipResponse{ResponseWriter: w}
+			defer compressed.close()
+			w = compressed
+		}
+	}
 	if r.URL.Path == "/auth/password" && r.Method == http.MethodPost {
 		g.changePassword(w, r)
 		return

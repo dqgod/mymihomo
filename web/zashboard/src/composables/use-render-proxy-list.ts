@@ -1,4 +1,4 @@
-import { latencyMapOf, smartOrderMap, type LatencyMap } from '@/assembly/proxies'
+import { latencyMapOf, proxyMap, smartOrderMap, type LatencyMap } from '@/assembly/proxies'
 import { NOT_CONNECTED, PROXY_SORT_TYPE } from '@/constant'
 import { isProxyGroup } from '@/helper'
 import {
@@ -46,7 +46,8 @@ const filterProxies = (
   groupName: string | undefined,
   latencyMap: LatencyMap,
 ) => {
-  let result = proxies
+  // A group can reference provider nodes before the provider response is available.
+  let result = proxies.filter((name) => proxyMap.value[name])
 
   if (
     (groupName ? proxyGroupHideUnavailableMap.value[groupName] : undefined) ??

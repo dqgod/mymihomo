@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { profileAPI as api } from '@/api/profiles'
 import { fetchConfigs } from '@/assembly/config'
 import { fetchProxies } from '@/assembly/proxies'
 import { fetchRules } from '@/assembly/rules'
@@ -75,24 +76,12 @@ const readOnly = computed(
 const isGlobal = computed(() => editorKind.value.startsWith('global'))
 const isScript = computed(() => editorKind.value.endsWith('script'))
 
-async function api(path = '', method = 'GET', body?: unknown) {
-  const response = await fetch('/api/profiles' + path, {
-    method,
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  })
-  if (response.status === 401) {
-    location.assign('/login')
-    throw new Error('登录已过期')
-  }
-  const data = await response.json()
-  if (!response.ok) throw new Error(data.error || '操作失败')
-  return data
-}
-async function reload() {
+async function loadProfiles() {
   state.value = await api()
   loaded.value = true
+}
+async function reload() {
+  await loadProfiles()
   await Promise.allSettled([fetchConfigs(), fetchProxies(), fetchRules()])
 }
 async function run(action: () => Promise<void>, success = '') {
@@ -325,7 +314,7 @@ function bytes(n: number) {
   const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), 4)
   return (n / 1024 ** i).toFixed(2) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][i]
 }
-onMounted(() => run(reload))
+onMounted(() => run(loadProfiles))
 </script>
 
 <template>

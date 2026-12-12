@@ -92,7 +92,7 @@ import { useSwipeRouter } from '@/composables/use-swipe-router'
 import { ROUTE_ICON_MAP, ROUTE_NAME } from '@/constant'
 import { renderRoutes } from '@/helper'
 import { isMiddleScreen } from '@/helper/utils'
-import { fetchProxies } from '@/assembly/proxies'
+import { ensureProxies } from '@/assembly/proxies'
 import { isSidebarCollapsed } from '@/store/settings'
 import { activeBackend, activeUuid } from '@/store/setup'
 import { useDocumentVisibility, useElementBounding } from '@vueuse/core'
@@ -153,7 +153,7 @@ watch(
 
 watch(documentVisible, () => {
   if (documentVisible.value !== 'visible') return
-  fetchProxies()
+  ensureProxies().catch(() => {})
 })
 
 checkUIUpdate()

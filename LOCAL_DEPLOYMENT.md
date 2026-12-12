@@ -32,8 +32,8 @@ docker compose -f compose.server.yaml ps
 
 新部署可复制 `.env.example` 为 `.env` 并填写密钥；已有部署保留原 `.env`。
 
-旧款 x86 CPU 可使用 compatible 内核；本地 Dockerfile 默认使用 `local/mihomo:v1.19.31-compatible`，需要事先准备该镜像。
-不要换成要求 x86-64-v3 的内核。当前构建不升级内核，只更新本项目和 zashboard。
+旧款 x86 CPU 可使用 compatible 内核；本地 Dockerfile 默认使用 `local/mihomo:v1.19.34-compatible`，需要事先准备该镜像。
+使用 [MetaCubeX v1.19.34](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34) 的 `mihomo-linux-amd64-compatible-v1.19.34.gz`，核对发布页的 SHA-256。镜像中需包含 `/mihomo`、CA 证书和地理数据库。可用 `--build-arg CORE_IMAGE=...` 指定已准备好的兼容镜像。
 
 ```sh
 cd /path/to/mymihomo

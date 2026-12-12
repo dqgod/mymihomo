@@ -76,6 +76,39 @@ def wait_ready():
     raise RuntimeError('test gateway did not start')
 
 
+def check_progressive_nodes(context):
+    """Hold provider data until the independent proxy group has rendered."""
+    from playwright.sync_api import expect
+    page = context.new_page()
+    providers = []
+    profiles = []
+    paths = []
+    page.on('request', lambda request: paths.append(urllib.parse.urlsplit(request.url).path))
+    page.route(BASE + '/providers/proxies', lambda route: providers.append(route))
+    page.route(BASE + '/api/profiles', lambda route: profiles.append(route))
+    try:
+        page.goto(BASE + '/ui/zashboard/#/proxies')
+        group = page.locator('[data-group-name="Test"]').first
+        expect(group).to_be_visible(timeout=15000)
+        assert len(providers) == 1 and paths.count('/proxies') == 1
+        with page.expect_request(BASE + '/api/profiles'):
+            page.get_by_role('link', name='订阅', exact=True).first.click()
+        page.get_by_role('link', name='代理', exact=True).first.click()
+        expect(group).to_be_visible()
+        page.get_by_role('link', name='订阅', exact=True).first.click()
+        expect(page.get_by_role('heading', name='订阅', exact=True)).to_be_visible()
+        profiles[0].continue_()
+        expect(page.locator('article').first).to_be_visible()
+        assert paths.count('/api/profiles') == 1
+        assert len(providers) == 1 and paths.count('/proxies') == 1
+        with page.expect_response(BASE + '/providers/proxies') as response:
+            providers[0].continue_()
+        assert response.value.ok
+        print('PASS real browser: nodes visible before providers, one request per endpoint')
+    finally:
+        page.close()
+
+
 def browser_checks():
     from playwright.sync_api import sync_playwright, expect
     with sync_playwright() as pw:
@@ -88,6 +121,7 @@ def browser_checks():
         page.get_by_label('访问密码').fill(PASSWORD)
         page.get_by_role('button', name='登录', exact=True).click()
         page.wait_for_url('**/ui/zashboard/**')
+        check_progressive_nodes(context)
         page.goto(BASE + '/ui/zashboard/#/subscriptions')
         page.get_by_role('heading', name='订阅', exact=True).wait_for(timeout=45000)
         page.get_by_text('全局扩展脚本', exact=True).wait_for()
@@ -250,7 +284,7 @@ def main():
                '-p', '127.0.0.1:19098:9097', '-p', '127.0.0.1:17897:7897',
                '-e', 'EXTERNAL_SECRET=integration-core-secret', '-e', f'WEB_CONFIG_SECRET={PASSWORD}',
                '-e', 'EXTERNAL_PORT=19097', '-e', 'WEB_CONFIG_PORT=9097', '-e', 'MIXED_PORT=7897',
-               '-v', f'{conf}:/root/conf', 'local/dqgod-mymihomo:dev')
+               '-v', f'{conf}:/root/conf', os.environ.get('TEST_IMAGE', 'local/dqgod-mymihomo:dev'))
         created = True
         wait_ready()
         request('/api/profiles', expected=401)

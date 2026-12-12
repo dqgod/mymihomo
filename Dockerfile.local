@@ -1,7 +1,7 @@
 # Local deployment on hosts that need an amd64-compatible Mihomo core.
 # CORE_IMAGE must contain /mihomo, CA certificates, and the geo databases.
 ARG GO_IMAGE=golang:1.24-alpine
-ARG CORE_IMAGE=local/mihomo:v1.19.31-compatible
+ARG CORE_IMAGE=local/mihomo:v1.19.34-compatible
 FROM ${GO_IMAGE} AS builder
 WORKDIR /src
 COPY go.mod go.sum ./

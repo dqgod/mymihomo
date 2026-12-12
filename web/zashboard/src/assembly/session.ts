@@ -7,7 +7,7 @@ import { fetchDaeRuntime } from './dae'
 import { driver } from './driver'
 import { initLogs, stopLogs } from './logs'
 import { initSatistic, stopSatistic } from './overview'
-import { fetchProxies } from './proxies'
+import { ensureProxies, fetchProxies } from './proxies'
 import { fetchRules } from './rules'
 import { probeActiveBackend } from './version'
 
@@ -59,7 +59,7 @@ export const startBackendSession = async () => {
   await probeActiveBackend().catch(() => {})
 
   fetchConfigs()
-  fetchProxies()
+  ensureProxies().catch(() => {})
   fetchRules()
   initConnections()
   initLogs()

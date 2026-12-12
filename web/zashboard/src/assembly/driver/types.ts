@@ -120,7 +120,7 @@ export interface EventsDriver {
 }
 
 export interface ProxiesDriver {
-  fetch(): Promise<ProxiesPayload>
+  fetch(onNodes?: (nodes: ProxiesPayload['proxies']) => void): Promise<ProxiesPayload>
   select(group: string, name: string): Promise<void>
   clearFixed(group: string): Promise<void>
   testNode(name: string, url: string, timeout: number): Promise<number>

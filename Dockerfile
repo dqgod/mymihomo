@@ -1,5 +1,5 @@
 # zashboard is built from the reviewed source in this repository.
-ARG CORE_IMAGE=metacubex/mihomo:latest
+ARG CORE_IMAGE=metacubex/mihomo:v1.19.34
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
 WORKDIR /web
 RUN npm install -g pnpm@11.20.0

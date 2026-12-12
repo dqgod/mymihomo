@@ -19,6 +19,8 @@ Local integration:
 - Sidebar: logout. `src/assembly/version.ts`: disable automatic distribution overwrite.
 - `vite.config.ts`: disable service-worker caching for authenticated pages.
 - Management API, authentication, scheduling and scripts live in `cmd/mymihomo`.
+- The Clash driver publishes nodes before providers finish. Keep request sharing
+  in `assembly/proxies/actions.ts` and `api/profiles.ts` when merging upstream.
 
 For an upstream upgrade, compare a new release against this recorded tag, merge
 upstream changes into this directory, preserve the integration above, and update
