@@ -8,6 +8,7 @@ import (
 )
 
 func TestGatewaySSOIsOptional(t *testing.T) {
+	t.Setenv("SSO_LAN_HTTP_IP", "")
 	t.Setenv("SSO_ISSUER", "")
 	standalone := testGateway(t)
 	rec := httptest.NewRecorder()

@@ -5,6 +5,7 @@ package sso
 import (
 	"errors"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -17,14 +18,7 @@ import (
 
 const lifetime = 5 * time.Minute
 
-var (
-	errLogin = errors.New("OIDC login failed")
-	client   = &http.Client{
-		Timeout: 10 * time.Second,
-		// Never forward a token request to a redirect target.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-)
+var errLogin = errors.New("OIDC login failed")
 
 type transaction struct {
 	state, nonce, verifier string
@@ -32,9 +26,12 @@ type transaction struct {
 }
 
 type Client struct {
-	issuer, subject, cookieName string
-	callback                    *url.URL
-	oauth                       oauth2.Config
+	subject, cookieName string
+	issuer              *url.URL
+	httpClient          *http.Client
+	lanIP               netip.Addr
+	callback            *url.URL
+	oauth               oauth2.Config
 
 	mu       sync.Mutex
 	verifier *oidc.IDTokenVerifier
@@ -50,7 +47,14 @@ func FromEnv(cookieName string) *Client {
 			return nil
 		}
 	}
-	iss, redirect := endpoint(issuer), endpoint(callback)
+	var ip netip.Addr
+	if raw := os.Getenv("SSO_LAN_HTTP_IP"); raw != "" {
+		ip, _ = netip.ParseAddr(raw)
+		if !ip.Is4() || !ip.IsPrivate() {
+			return nil
+		}
+	}
+	iss, redirect := endpoint(issuer, ip), endpoint(callback, ip)
 	if iss == nil || redirect == nil || iss.RawQuery != "" || redirect.RawQuery != "" ||
 		iss.ForceQuery || redirect.ForceQuery || redirect.EscapedPath() != "/sso/callback" {
 		return nil
@@ -59,21 +63,11 @@ func FromEnv(cookieName string) *Client {
 		cookieName = "__Host-" + cookieName
 	}
 	return &Client{
-		issuer: issuer, subject: subject, cookieName: cookieName, callback: redirect,
+		issuer: iss, subject: subject, cookieName: cookieName, callback: redirect,
+		lanIP: ip, httpClient: providerClient(iss, ip),
 		oauth:   oauth2.Config{ClientID: id, ClientSecret: secret, RedirectURL: callback, Scopes: []string{oidc.ScopeOpenID}},
 		pending: make(map[string]transaction),
 	}
-}
-
-func endpoint(raw string) *url.URL {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || strings.Contains(raw, "#") {
-		return nil
-	}
-	if u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1") {
-		return u
-	}
-	return nil
 }
 
 func (c *Client) Secure() bool { return c != nil && c.callback.Scheme == "https" }
@@ -91,20 +85,28 @@ func (c *Client) discover(r *http.Request) error {
 	if c.verifier != nil {
 		return nil
 	}
-	p, err := oidc.NewProvider(oidc.ClientContext(r.Context(), client), c.issuer)
+	p, err := oidc.NewProvider(oidc.ClientContext(r.Context(), c.httpClient), c.issuer.String())
 	if err != nil {
 		return errLogin
 	}
-	var metadata struct {
-		Keys string `json:"jwks_uri"`
-	}
+	var metadata map[string]any
 	if p.Claims(&metadata) != nil {
 		return errLogin
 	}
-	for _, raw := range []string{p.Endpoint().AuthURL, p.Endpoint().TokenURL, metadata.Keys} {
-		u := endpoint(raw)
-		if u == nil || u.Scheme != "https" && strings.HasPrefix(c.issuer, "https:") {
+	keys, _ := metadata["jwks_uri"].(string)
+	for _, raw := range []string{p.Endpoint().AuthURL, p.Endpoint().TokenURL, keys} {
+		if !c.validEndpoint(raw) {
 			return errLogin
+		}
+	}
+	if c.issuer.Scheme == "http" {
+		for k, v := range metadata {
+			if strings.HasSuffix(k, "_endpoint") || k == "check_session_iframe" {
+				raw, _ := v.(string)
+				if !c.validEndpoint(raw) {
+					return errLogin
+				}
+			}
 		}
 	}
 	c.oauth.Endpoint = p.Endpoint()
@@ -173,10 +175,10 @@ func (c *Client) Verify(w http.ResponseWriter, r *http.Request) error {
 	c.mu.Unlock()
 	http.SetCookie(w, c.cookie("", -1))
 	if !time.Now().Before(tx.expires) || q.Has("error") || len(q["code"]) != 1 || q.Get("code") == "" ||
-		q.Has("iss") && (len(q["iss"]) != 1 || q.Get("iss") != c.issuer) {
+		q.Has("iss") && (len(q["iss"]) != 1 || q.Get("iss") != c.issuer.String()) {
 		return errLogin
 	}
-	ctx := oidc.ClientContext(r.Context(), client)
+	ctx := oidc.ClientContext(r.Context(), c.httpClient)
 	token, err := c.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(tx.verifier))
 	if err != nil {
 		return errLogin

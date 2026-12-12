@@ -21,7 +21,7 @@
 - `serve.go`：登录会话、受保护静态资源、管理 API、内核 REST/WebSocket 网关。
 - `compression.go`：登录后对支持 gzip 的客户端压缩常用 JSON 与静态资源。升级连接、流式接口和范围请求保留原始传输方式。
 - `src/assembly/proxies/actions.ts`：复用自动刷新请求，先发布节点和代理组，再合并订阅提供者数据。`src/api/profiles.ts` 合并订阅页并发读取，写入后重新获取列表。
-- `internal/sso/`：可选 OIDC 授权码流程、提供方验证和单账号绑定。通过网关创建本地会话，必须保留独立密码登录。
+- `internal/sso/`：可选 OIDC 授权码流程、提供方验证和单账号绑定。通过网关创建本地会话，必须保留独立密码登录。`lan.go` 仅处理显式指定的私网 IPv4 HTTP 例外，必须限制发现端点为同源。
 - `auth.go`：持久化密码摘要、会话/升级连接撤销和容器本地 CLI 认证。
 - `AccessSettings.vue`：设置页密码修改和退出登录入口。
 - `update.go`：内核校验、热加载、启动准备和 CLI 更新桥接。
