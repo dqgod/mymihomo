@@ -110,7 +110,7 @@ func (g *gateway) changePassword(w http.ResponseWriter, r *http.Request) {
 	for _, conn := range sockets {
 		_ = conn.Close()
 	}
-	http.SetCookie(w, cookieFor(r, "", -1))
+	http.SetCookie(w, g.cookieFor(r, "", -1))
 	respondJSON(w, 200, map[string]string{"message": "密码已修改，请重新登录"})
 }
 

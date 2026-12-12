@@ -16,9 +16,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/wenfer/mymihomo/internal/sso"
 )
 
 type gateway struct {
+	sso          *sso.Client
 	secret       string
 	passwordHash string
 	cliToken     string
@@ -47,7 +50,7 @@ func newGateway(manager *profileManager, secret, uiDir, coreURL string) *gateway
 	reverse.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		respondError(w, 502, fmt.Errorf("Mihomo 暂未就绪，请稍后重试"))
 	}
-	return &gateway{websockets: map[net.Conn]struct{}{}, secret: secret, manager: manager, sessions: map[[32]byte]time.Time{}, proxy: reverse, ui: http.StripPrefix("/ui/zashboard/", http.FileServer(http.Dir(uiDir)))}
+	return &gateway{sso: sso.FromEnv("mymihomo_oidc"), websockets: map[net.Conn]struct{}{}, secret: secret, manager: manager, sessions: map[[32]byte]time.Time{}, proxy: reverse, ui: http.StripPrefix("/ui/zashboard/", http.FileServer(http.Dir(uiDir)))}
 }
 
 func serveConfigAPI(addr, confFile, _ string) error {
@@ -105,9 +108,67 @@ func validOrigin(r *http.Request) bool {
 	u, err := url.Parse(origin)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && strings.EqualFold(u.Host, r.Host)
 }
-func cookieFor(r *http.Request, value string, age int) *http.Cookie {
-	return &http.Cookie{Name: "mymihomo_session", Value: value, Path: "/", MaxAge: age, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode}
+func (g *gateway) cookieFor(r *http.Request, value string, age int) *http.Cookie {
+	return &http.Cookie{Name: "mymihomo_session", Value: value, Path: "/", MaxAge: age, HttpOnly: true, Secure: r.TLS != nil || g.sso.MatchesHost(r.Host) && g.sso.Secure(), SameSite: http.SameSiteStrictMode}
 }
+
+// Password and OIDC logins share the same local session store and limits.
+func (g *gateway) newSessionLocked() string {
+	now := time.Now()
+	for key, until := range g.sessions {
+		if !now.Before(until) {
+			delete(g.sessions, key)
+		}
+	}
+	if len(g.sessions) >= 1024 {
+		return ""
+	}
+	token := newID() + newID()
+	g.sessions[sha256.Sum256([]byte(token))] = now.Add(12 * time.Hour)
+	return token
+}
+
+func (g *gateway) finishLogin(w http.ResponseWriter, r *http.Request, token string) {
+	if token == "" {
+		respondError(w, 429, fmt.Errorf("登录会话过多"))
+		return
+	}
+	http.SetCookie(w, g.cookieFor(r, token, 12*60*60))
+	if r.URL.Path == "/sso/callback" {
+		// Start a same-site navigation after the cross-site round trip so the
+		// browser sends our existing SameSite=Strict session cookie.
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		_, _ = io.WriteString(w, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/ui/zashboard/"><title>登录成功</title><a href="/ui/zashboard/">进入 zashboard</a>`)
+		return
+	}
+	http.Redirect(w, r, "/ui/zashboard/", http.StatusSeeOther)
+}
+
+func (g *gateway) handleSSO(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if r.Method != http.MethodGet || !g.sso.MatchesHost(r.Host) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Path == "/sso/login" {
+		if g.authorized(r) {
+			http.Redirect(w, r, "/ui/zashboard/", http.StatusSeeOther)
+			return
+		}
+		if g.sso.Start(w, r) == nil {
+			return
+		}
+	} else if g.sso.Verify(w, r) == nil {
+		g.mu.Lock()
+		token := g.newSessionLocked()
+		g.mu.Unlock()
+		g.finishLogin(w, r, token)
+		return
+	}
+	http.Redirect(w, r, "/login?sso_error=1", http.StatusSeeOther)
+}
+
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
@@ -129,13 +190,25 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',event=>event.waitUntil((async()=>{for(const key of await caches.keys())if(key.startsWith('workbox'))await caches.delete(key);await self.registration.unregister();for(const client of await self.clients.matchAll({type:'window'}))client.navigate('/login');})()));`))
 		return
 	}
+	if r.URL.Path == "/sso/login" || r.URL.Path == "/sso/callback" {
+		g.handleSSO(w, r)
+		return
+	}
 	if r.URL.Path == "/login" && r.Method == http.MethodGet {
 		if g.authorized(r) {
 			http.Redirect(w, r, "/ui/zashboard/", http.StatusSeeOther)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(loginPage))
+		page := loginPage
+		if g.sso.MatchesHost(r.Host) {
+			link := `<a class="sso" href="/sso/login">统一登录</a>`
+			if r.URL.Query().Has("sso_error") {
+				link += `<p role="alert">统一登录失败，请重试或使用访问密码。</p>`
+			}
+			page = strings.Replace(page, "<!--sso-->", link, 1)
+		}
+		_, _ = io.WriteString(w, page)
 		return
 	}
 	if r.URL.Path == "/auth/login" && r.Method == http.MethodPost {
@@ -150,21 +223,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/login?error=1", http.StatusSeeOther)
 			return
 		}
-		token := newID() + newID()
-		for key, until := range g.sessions {
-			if time.Now().After(until) {
-				delete(g.sessions, key)
-			}
-		}
-		if len(g.sessions) >= 1024 {
-			g.mu.Unlock()
-			respondError(w, 429, fmt.Errorf("登录会话过多"))
-			return
-		}
-		g.sessions[sha256.Sum256([]byte(token))] = time.Now().Add(12 * time.Hour)
+		token := g.newSessionLocked()
 		g.mu.Unlock()
-		http.SetCookie(w, cookieFor(r, token, 12*60*60))
-		http.Redirect(w, r, "/ui/zashboard/", http.StatusSeeOther)
+		g.finishLogin(w, r, token)
 		return
 	}
 	if !g.authorized(r) {
@@ -193,7 +254,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			delete(g.sessions, sha256.Sum256([]byte(cookie.Value)))
 			g.mu.Unlock()
 		}
-		http.SetCookie(w, cookieFor(r, "", -1))
+		http.SetCookie(w, g.cookieFor(r, "", -1))
 		respondJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
@@ -266,4 +327,5 @@ func respondJSON(w http.ResponseWriter, code int, value interface{}) {
 
 const loginPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · zashboard</title><style>
 :root{color-scheme:light dark;font-family:system-ui,sans-serif;color:#172554;background:#f1f5f9}*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at top,#dbeafe,transparent 65%)}main{background:#fff;border:1px solid #e2e8f0;border-radius:24px;padding:36px;width:100%;max-width:420px;box-shadow:0 24px 60px #0f172a0d}.logo{display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:#2563eb;color:#fff;font-size:26px;font-weight:700}h1{font-size:26px;margin:22px 0 8px}p{color:#64748b;line-height:1.7;margin-bottom:26px;font-size:14px}label{display:block;margin-bottom:8px;font-size:14px;font-weight:600}input,button{font:inherit;width:100%;border-radius:10px;padding:12px 14px}input{border:1px solid #cbd5e1;background:transparent;color:inherit;outline:none}input:focus{border-color:#2563eb;box-shadow:0 0 0 3px #2563eb22}button{margin-top:18px;border:0;background:#2563eb;color:white;font-weight:600;cursor:pointer}.error{display:none;color:#dc2626;font-size:13px;margin-top:10px}.foot{font-size:12px;color:#94a3b8;margin-top:22px;text-align:center}@media(prefers-color-scheme:dark){:root{color:#e2e8f0;background:#0f172a}body{background:radial-gradient(ellipse at top,#172554,transparent 65%)}main{background:#111c30;border-color:#243247}input{border-color:#475569}p{color:#94a3b8}}
-</style></head><body><main><div class="logo">z</div><h1>登录 zashboard</h1><p>管理代理、订阅与扩展配置。</p><p id="changed" style="display:none;color:#16a34a" role="status">密码已修改，请使用新密码登录。</p><form action="/auth/login" method="post"><label for="password">访问密码</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><div class="error" id="error" role="alert">密码不正确，请重试。</div><button type="submit">登录</button></form><div class="foot">mymihomo · 私人代理控制台</div></main><script>if(new URLSearchParams(location.search).has('changed'))document.getElementById('changed').style.display='block';if(new URLSearchParams(location.search).has('error'))document.getElementById('error').style.display='block';if('serviceWorker'in navigator)navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister()));</script></body></html>`
+.sso{display:block;text-align:center;border:1px solid #94a3b8;border-radius:10px;margin-top:12px;padding:11px 14px;color:inherit;font-weight:600;text-decoration:none}.sso:hover{border-color:#2563eb;background:#2563eb12}
+</style></head><body><main><div class="logo">z</div><h1>登录 zashboard</h1><p>管理代理、订阅与扩展配置。</p><p id="changed" style="display:none;color:#16a34a" role="status">密码已修改，请使用新密码登录。</p><form action="/auth/login" method="post"><label for="password">访问密码</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><div class="error" id="error" role="alert">密码不正确，请重试。</div><button type="submit">登录</button></form><!--sso--><div class="foot">mymihomo · 私人代理控制台</div></main><script>if(new URLSearchParams(location.search).has('changed'))document.getElementById('changed').style.display='block';if(new URLSearchParams(location.search).has('error'))document.getElementById('error').style.display='block';if('serviceWorker'in navigator)navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister()));</script></body></html>`
